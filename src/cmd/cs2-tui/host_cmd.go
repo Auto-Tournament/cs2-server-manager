@@ -159,7 +159,7 @@ func runLink(args []string, stdin io.Reader, stdinTTY bool) (string, error) {
 	b.WriteString(".\n")
 	fmt.Fprintf(&b, "Credentials: %s (mode 0600).\n", paths.Credentials())
 	if creds.FleetKey != "" {
-		b.WriteString("Enrolled with a fleet key: servers created from the platform get it in cfg/ReadyUp/fleet.cfg and enroll themselves.\n")
+		b.WriteString("Enrolled with a fleet key: servers created from the platform get it in readyup/config.json and enroll themselves.\n")
 	}
 	// One command links a machine: the agent service is installed and started
 	// here too (it was a second step everyone had to remember).

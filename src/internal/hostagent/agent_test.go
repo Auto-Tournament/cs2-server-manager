@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sivert-io/cs2-server-manager/src/internal/readyup"
 )
 
 func TestHelloAndInventoryOnConnect(t *testing.T) {
@@ -180,14 +182,14 @@ func TestCreateWritesFleetCfgBeforeStart(t *testing.T) {
 	}
 	ta.p.wait("progress", func(f frame) bool { return f.env.Type == TypeProgress })
 	cfg := ta.b.cfgAtStart[3]
-	if !strings.Contains(cfg, "enroll_key = "+testKey) || !strings.Contains(cfg, "url = http://localhost:") || !strings.Contains(cfg, "insecure_dev = 1") {
-		t.Fatalf("fleet.cfg at start:\n%s", cfg)
+	if !strings.Contains(cfg, `"enroll_key": "`+testKey+`"`) || !strings.Contains(cfg, `"url": "http://localhost:`) || !strings.Contains(cfg, `"insecure_dev": "1"`) {
+		t.Fatalf("config.json at start:\n%s", cfg)
 	}
 	if strings.Contains(r.Output, testKey) {
 		t.Fatalf("the key leaked into the result")
 	}
-	if fi, err := os.Stat(FleetCfgPath(filepath.Join(ta.b.root, "server-3"))); err != nil || (fi.Mode().Perm()&0o077 != 0 && !isWindows()) {
-		t.Fatalf("fleet.cfg mode: %v %v", fi, err)
+	if fi, err := os.Stat(FleetConfigPath(filepath.Join(ta.b.root, "server-3"))); err != nil || (fi.Mode().Perm()&0o077 != 0 && !isWindows()) {
+		t.Fatalf("config.json mode: %v %v", fi, err)
 	}
 }
 
@@ -203,7 +205,7 @@ func TestCreateEnrollNeedsAKey(t *testing.T) {
 		t.Fatalf("create = %+v", r)
 	}
 	if !strings.Contains(ta.b.cfgAtStart[2], testKey) {
-		t.Fatalf("fleet.cfg = %q", ta.b.cfgAtStart[2])
+		t.Fatalf("config.json = %q", ta.b.cfgAtStart[2])
 	}
 	// Without enroll nothing is written.
 	id = ta.p.send(TypeServerCreate, map[string]any{"enroll": false, "game_port": 27035})
@@ -211,7 +213,7 @@ func TestCreateEnrollNeedsAKey(t *testing.T) {
 		t.Fatalf("create = %+v", r)
 	}
 	if ta.b.cfgAtStart[3] != "" {
-		t.Fatalf("fleet.cfg written without enroll")
+		t.Fatalf("config.json written without enroll")
 	}
 	id = ta.p.send(TypeServerCreate, map[string]any{"enroll": false, "game_port": 30000})
 	if r := ta.p.result(id); r.Error == nil || r.Error.Code != CodeUnsupported {
@@ -532,8 +534,8 @@ func TestCreateOnEmptyHost(t *testing.T) {
 	if r.Status != StatusOK || !strings.Contains(r.Output, "server-1") {
 		t.Fatalf("create = %+v", r)
 	}
-	if !strings.Contains(ti.b.cfgAtStart[1], "enroll_key = "+testKey) {
-		t.Fatalf("fleet.cfg at start = %q", ti.b.cfgAtStart[1])
+	if !strings.Contains(ti.b.cfgAtStart[1], `"enroll_key": "`+testKey+`"`) {
+		t.Fatalf("config.json at start = %q", ti.b.cfgAtStart[1])
 	}
 }
 
@@ -556,9 +558,9 @@ func TestServerEnrollWritesKeyAndRestartsRunning(t *testing.T) {
 		t.Fatalf("result = %+v", r)
 	}
 	for _, n := range []int{1, 2} {
-		b, err := os.ReadFile(FleetCfgPath(filepath.Join(ta.b.root, ServerName(n))))
+		b, err := os.ReadFile(FleetConfigPath(filepath.Join(ta.b.root, ServerName(n))))
 		if err != nil || !strings.Contains(string(b), key) {
-			t.Fatalf("%s fleet.cfg = %q (%v)", ServerName(n), b, err)
+			t.Fatalf("%s config.json = %q (%v)", ServerName(n), b, err)
 		}
 	}
 	calls := strings.Join(ta.b.Calls(), ",")
@@ -595,32 +597,32 @@ func TestDefaultRouteAddressSkipsVPN(t *testing.T) {
 	}
 }
 
-func TestRefreshFleetCfgAddress(t *testing.T) {
+func TestRefreshFleetAddress(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "game", "csgo", "cfg", "ReadyUp"), 0o755); err != nil {
-		t.Fatal(err)
+	key := "rfk_abcdefghijkl_" + strings.Repeat("A", 43)
+	write := func(c readyup.Config) {
+		if _, err := readyup.UpdateConfig(FleetConfigPath(dir), "", nil, func(dst *readyup.Config) bool { *dst = c; return true }); err != nil {
+			t.Fatal(err)
+		}
 	}
-	cfg := RenderFleetCfg("", "https://at.example.com", "rfk_abcdefghijkl_"+strings.Repeat("A", 43), false, "", "10.2.0.2")
-	if err := os.WriteFile(FleetCfgPath(dir), []byte(cfg), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	changed, err := RefreshFleetCfgAddress(dir, "192.168.50.196", nil)
+	c := readyup.Config{Version: 1}
+	ApplyFleetLink(&c, "https://at.example.com", key, false, "", "10.2.0.2")
+	write(c)
+	changed, err := RefreshFleetAddress(dir, "192.168.50.196", nil)
 	if err != nil || !changed {
 		t.Fatalf("changed=%v err=%v", changed, err)
 	}
-	b, _ := os.ReadFile(FleetCfgPath(dir))
-	if !strings.Contains(string(b), "public_addr = 192.168.50.196") || strings.Contains(string(b), "10.2.0.2") {
-		t.Fatalf("cfg = %s", b)
+	got, _ := readyup.ReadConfig(FleetConfigPath(dir))
+	if got.Plugin("fleet", "public_addr") != "192.168.50.196" || got.Plugin("fleet", "enroll_key") != key {
+		t.Fatalf("config = %+v", got)
 	}
-	if again, _ := RefreshFleetCfgAddress(dir, "192.168.50.196", nil); again {
+	if again, _ := RefreshFleetAddress(dir, "192.168.50.196", nil); again {
 		t.Fatal("unchanged address rewrote the file")
 	}
-	// An operator's own public_addr (no csm marker) stays.
-	own := "url = https://at.example.com\npublic_addr = 203.0.113.9\n"
-	if err := os.WriteFile(FleetCfgPath(dir), []byte(own), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if changed, _ := RefreshFleetCfgAddress(dir, "192.168.50.196", nil); changed {
+	// An operator's own public_addr (`ru config set fleet.public_addr`) stays.
+	got.SetPlugin("fleet", "public_addr", "203.0.113.9")
+	write(got)
+	if changed, _ := RefreshFleetAddress(dir, "192.168.50.196", nil); changed {
 		t.Fatal("rewrote the operator's public_addr")
 	}
 }

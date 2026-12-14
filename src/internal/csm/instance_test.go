@@ -123,8 +123,8 @@ func TestInstanceRunScript(t *testing.T) {
 }
 
 func TestInstanceCfg(t *testing.T) {
-	cfg := renderInstanceCfg(3, "LAN #3", "secret", true, true)
-	for _, want := range []string{`hostname "LAN #3"`, `rcon_password "secret"`, "\nlog on\n", "exec readyup_license.cfg\n", "exec instance_custom.cfg\n"} {
+	cfg := renderInstanceCfg(3, "LAN #3", "secret", true)
+	for _, want := range []string{`hostname "LAN #3"`, `rcon_password "secret"`, "\nlog on\n", "exec instance_custom.cfg\n"} {
 		if !strings.Contains(cfg, want) {
 			t.Fatalf("instance.cfg lacks %q:\n%s", want, cfg)
 		}
@@ -133,7 +133,7 @@ func TestInstanceCfg(t *testing.T) {
 	if strings.LastIndex(cfg, "exec instance_custom.cfg") < strings.LastIndex(cfg, "log on") {
 		t.Fatal("instance_custom.cfg is not last")
 	}
-	cfg = renderInstanceCfg(1, "x", "", false, false)
+	cfg = renderInstanceCfg(1, "x", "", false)
 	if strings.Contains(cfg, "rcon_password") || strings.Contains(cfg, "exec ") {
 		t.Fatalf("unexpected lines:\n%s", cfg)
 	}
@@ -210,15 +210,15 @@ func writeInstFile(t *testing.T, path, content string) {
 
 func TestFindShadows(t *testing.T) {
 	layer, upper := t.TempDir(), t.TempDir()
-	writeInstFile(t, filepath.Join(layer, "game/csgo/cfg/ReadyUp/live.cfg"), "new live")
-	writeInstFile(t, filepath.Join(layer, "game/csgo/cfg/ReadyUp/warmup.cfg"), "warmup")
-	writeInstFile(t, filepath.Join(layer, "game/csgo/cfg/ReadyUp/fleet.cfg"), "template")
+	writeInstFile(t, filepath.Join(layer, "game/csgo/cfg/live.cfg"), "new live")
+	writeInstFile(t, filepath.Join(layer, "game/csgo/cfg/warmup.cfg"), "warmup")
+	writeInstFile(t, filepath.Join(layer, "game/csgo/readyup/config.json"), `{"version":1}`)
 	writeInstFile(t, filepath.Join(layer, "game/csgo/readyup/plugins/match.so"), "so")
 	// The instance edited live.cfg (old content), copied warmup.cfg unchanged,
-	// has its own fleet.cfg (csm-managed) and runtime files the layer lacks.
-	writeInstFile(t, filepath.Join(upper, "game/csgo/cfg/ReadyUp/live.cfg"), "old live, edited")
-	writeInstFile(t, filepath.Join(upper, "game/csgo/cfg/ReadyUp/warmup.cfg"), "warmup")
-	writeInstFile(t, filepath.Join(upper, "game/csgo/cfg/ReadyUp/fleet.cfg"), "url = x")
+	// has its own config.json (fleet link + license key, csm-managed) and runtime files the layer lacks.
+	writeInstFile(t, filepath.Join(upper, "game/csgo/cfg/live.cfg"), "old live, edited")
+	writeInstFile(t, filepath.Join(upper, "game/csgo/cfg/warmup.cfg"), "warmup")
+	writeInstFile(t, filepath.Join(upper, "game/csgo/readyup/config.json"), `{"version":1,"plugins":{"fleet":{"url":"x"}}}`)
 	writeInstFile(t, filepath.Join(upper, "game/csgo/readyup/status.json"), "{}")
 	writeInstFile(t, filepath.Join(upper, "game/csgo/cfg/instance.cfg"), "log on")
 
@@ -226,7 +226,7 @@ func TestFindShadows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sh) != 1 || sh[0].Path != "game/csgo/cfg/ReadyUp/live.cfg" || sh[0].Deleted {
+	if len(sh) != 1 || sh[0].Path != "game/csgo/cfg/live.cfg" || sh[0].Deleted {
 		t.Fatalf("shadows = %+v", sh)
 	}
 	msg := describeShadows(4, sh)
@@ -481,19 +481,13 @@ func TestInstanceInsecureLaunchArg(t *testing.T) {
 	}
 }
 
-func TestLayerLicenseFromCfg(t *testing.T) {
+func TestLayerLicenseFromConfig(t *testing.T) {
 	dir := t.TempDir()
 	if got := layerLicense(dir); got != "" {
-		t.Fatalf("no license.cfg: got %q", got)
+		t.Fatalf("no config.json: got %q", got)
 	}
-	cfg := filepath.Join(dir, "game", "csgo", "cfg", "ReadyUp")
-	if err := os.MkdirAll(cfg, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	body := "// written by install.sh\nreadyup_license_accepted \"noncommercial\"\nreadyup_license_accepted_at \"2026-10-05T16:40:00Z\"\n"
-	if err := os.WriteFile(filepath.Join(cfg, "license.cfg"), []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	body := `{"version": 1, "settings": {"readyup_license_accepted": "noncommercial", "readyup_license_accepted_at": "2026-10-05T16:40:00Z"}}`
+	writeInstFile(t, readyup.ConfigPath(dir), body)
 	if got := layerLicense(dir); got != "noncommercial" {
 		t.Fatalf("got %q, want noncommercial", got)
 	}

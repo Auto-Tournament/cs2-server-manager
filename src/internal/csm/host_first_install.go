@@ -14,7 +14,7 @@ import (
 // with no servers yet gets its first servers from server.create, the same
 // steps the TUI install wizard runs, without questions: bootstrap (SteamCMD
 // master install, server-1..N, shared config), the plugin stack (Ready Up
-// after the servers exist), then the agent's pre-start hook (fleet.cfg) and
+// after the servers exist), then the agent's pre-start hook (the fleet link in config.json) and
 // start.
 
 // AdoptLicenseAnswer is the agent's LicenseAnswerAdopter: the platform's

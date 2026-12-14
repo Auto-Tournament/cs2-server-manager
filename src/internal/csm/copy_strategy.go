@@ -22,7 +22,7 @@ var rsyncExcludeVPK = []string{"--exclude", "*.vpk"}
 //
 //   - csgo/addons: Metamod, CounterStrikeSharp and MatchZy, replaced by the
 //     plugin deploy (update-plugins, the bootstrap overlay).
-//   - csgo/readyup: Ready Up. Besides its binaries it holds readyup.cfg and
+//   - csgo/readyup: Ready Up. Besides its binaries it holds config.json and
 //     each plugin's data (plugins/essentials/admins.json, plugins/match/
 //     state.json, plugins/fleet/credentials.json, skins loadouts, the license
 //     choice). Without the exclude, rsync --delete removed all of it from

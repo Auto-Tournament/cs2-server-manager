@@ -85,7 +85,7 @@ func AddServerInstanceWithContext(ctx context.Context) (string, error) {
 
 // AddServerInstanceForAgent is AddServerInstanceWithContext for the host
 // agent: beforeStart runs once the new server's files and configs are in
-// place and before it is started (the agent writes cfg/ReadyUp/fleet.cfg
+// place and before it is started (the agent writes the fleet link into readyup/config.json
 // there). An error from it rolls the new server back. It returns the new
 // server's number.
 func AddServerInstanceForAgent(ctx context.Context, beforeStart func(serverDir string) error) (int, string, error) {
