@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sivert-io/cs2-server-manager/src/internal/readyup"
 )
 
 func TestULID(t *testing.T) {
@@ -334,37 +336,43 @@ func TestUpgradeSameHostWS(t *testing.T) {
 	}
 }
 
-func TestFleetCfg(t *testing.T) {
-	existing := "// template\n// url = https://tournament.example.com\noffline_pause_minutes = 5\nurl = https://old.example.com\nenroll_code = RUE-1111-2222-3333-4444\n"
-	out := RenderFleetCfg(existing, "https://at.example.com", testKey, false, "", "")
-	for _, want := range []string{"// url = https://tournament.example.com", "offline_pause_minutes = 5", "url = https://at.example.com", "enroll_key = " + testKey} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("missing %q in\n%s", want, out)
-		}
+func TestFleetLink(t *testing.T) {
+	c := readyup.Config{Version: 1}
+	c.SetSetting("language", "de")
+	c.SetPlugin("fleet", "offline_pause_minutes", "5")
+	c.SetPlugin("fleet", "url", "https://old.example.com")
+	c.SetPlugin("fleet", "enroll_code", "RUE-1111-2222-3333-4444")
+	c.SetPlugin("tv", "casters", "76561198000000001")
+	if !ApplyFleetLink(&c, "https://at.example.com", testKey, false, "", "") {
+		t.Fatal("no change reported")
 	}
-	for _, gone := range []string{"old.example.com", "enroll_code", "insecure_dev"} {
-		if strings.Contains(out, gone) {
-			t.Fatalf("%q kept in\n%s", gone, out)
-		}
+	if c.Plugin("fleet", "url") != "https://at.example.com" || c.Plugin("fleet", "enroll_key") != testKey {
+		t.Fatalf("fleet = %v", c.Plugins["fleet"])
 	}
-	// Rewriting is stable.
-	if again := RenderFleetCfg(out, "https://at.example.com", testKey, false, "", ""); again != out {
-		t.Fatalf("not idempotent:\n%s\n---\n%s", out, again)
+	if c.Plugin("fleet", "offline_pause_minutes") != "5" || c.Setting("language") != "de" || c.Plugin("tv", "casters") == "" {
+		t.Fatalf("other settings lost: %+v", c)
+	}
+	if c.Plugin("fleet", "enroll_code") != "" || c.Plugin("fleet", "insecure_dev") != "" {
+		t.Fatalf("stale keys kept: %v", c.Plugins["fleet"])
+	}
+	// Applying again changes nothing.
+	if ApplyFleetLink(&c, "https://at.example.com", testKey, false, "", "") {
+		t.Fatal("not idempotent")
 	}
 
 	dir := t.TempDir()
 	var chowned []string
-	if err := WriteFleetCfg(dir, "http://10.0.0.5:3000", testKey, true, "", func(p string) error { chowned = append(chowned, p); return nil }); err != nil {
+	if err := WriteFleetConfig(dir, "http://10.0.0.5:3000", testKey, true, "", func(p string) error { chowned = append(chowned, p); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	data, _ := os.ReadFile(FleetCfgPath(dir))
-	if !strings.Contains(string(data), "insecure_dev = 1") || len(chowned) != 2 {
-		t.Fatalf("cfg = %s chowned = %v", data, chowned)
+	got, err := readyup.ReadConfig(FleetConfigPath(dir))
+	if err != nil || got.Plugin("fleet", "insecure_dev") != "1" || len(chowned) != 2 {
+		t.Fatalf("config = %+v err = %v chowned = %v", got, err, chowned)
 	}
-	if fi, _ := os.Stat(FleetCfgPath(dir)); !isWindows() && fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(FleetConfigPath(dir)); !isWindows() && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("mode = %v", fi.Mode().Perm())
 	}
-	if err := WriteFleetCfg(dir, "https://x", "", false, "", nil); err == nil {
+	if err := WriteFleetConfig(dir, "https://x", "", false, "", nil); err == nil {
 		t.Fatalf("no key accepted")
 	}
 }
@@ -464,24 +472,29 @@ func TestBackoffAndRetryAfter(t *testing.T) {
 	}
 }
 
-func TestRenderFleetCfgPublicAddr(t *testing.T) {
-	out := RenderFleetCfg("", "https://at.example.com", testKey, false, "", "192.168.50.196")
-	if !strings.Contains(out, "public_addr = 192.168.50.196\n") {
-		t.Fatalf("no public_addr:\n%s", out)
+func TestFleetLinkPublicAddr(t *testing.T) {
+	c := readyup.Config{Version: 1}
+	ApplyFleetLink(&c, "https://at.example.com", testKey, false, "", "192.168.50.196")
+	if c.Plugin("fleet", "public_addr") != "192.168.50.196" {
+		t.Fatalf("no public_addr: %v", c.Plugins["fleet"])
 	}
-	// Rendering again keeps one line and does not move it.
-	if again := RenderFleetCfg(out, "https://at.example.com", testKey, false, "", "192.168.50.196"); again != out {
-		t.Fatalf("not stable:\n%s\n---\n%s", out, again)
+	// A new machine address replaces csm's own.
+	ApplyFleetLink(&c, "https://at.example.com", testKey, false, "", "10.0.0.7")
+	if c.Plugin("fleet", "public_addr") != "10.0.0.7" {
+		t.Fatalf("csm's address not replaced: %v", c.Plugins["fleet"])
 	}
-	// An operator's own public_addr stays, and csm adds none.
-	own := "public_addr = cs2.example.com:27015\n"
-	out = RenderFleetCfg(own, "https://at.example.com", testKey, false, "", "10.0.0.5")
-	if !strings.Contains(out, own) || strings.Contains(out, "10.0.0.5") {
-		t.Fatalf("operator address lost or doubled:\n%s", out)
+	// An operator's own public_addr stays.
+	own := readyup.Config{Version: 1}
+	own.SetPlugin("fleet", "public_addr", "cs2.example.com:27015")
+	ApplyFleetLink(&own, "https://at.example.com", testKey, false, "", "10.0.0.5")
+	if own.Plugin("fleet", "public_addr") != "cs2.example.com:27015" {
+		t.Fatalf("operator address lost: %v", own.Plugins["fleet"])
 	}
-	// No address known: no line.
-	if out := RenderFleetCfg("", "https://x", testKey, false, "", ""); strings.Contains(out, "public_addr") {
-		t.Fatalf("empty address written:\n%s", out)
+	// No address known: none written.
+	none := readyup.Config{Version: 1}
+	ApplyFleetLink(&none, "https://x", testKey, false, "", "")
+	if none.Plugin("fleet", "public_addr") != "" {
+		t.Fatalf("empty address written: %v", none.Plugins["fleet"])
 	}
 }
 

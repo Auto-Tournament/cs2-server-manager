@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sivert-io/cs2-server-manager/src/internal/readyup"
 )
 
 // Instance mode: many CS2 servers from one read-only install
@@ -480,7 +482,7 @@ func renderInstanceRunScript(s instanceLaunch) string {
 // renderInstanceCfg is cfg/instance.cfg, executed at launch. csm rewrites it
 // on every start; instance_custom.cfg (exec'd last when it exists) is the
 // operator's.
-func renderInstanceCfg(n int, hostname, rcon string, licenseCfg, customCfg bool) string {
+func renderInstanceCfg(n int, hostname, rcon string, customCfg bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "// csm instance %d: written by csm on every start; edits are overwritten.\n", n)
 	fmt.Fprintf(&b, "// Put your own settings in cfg/%s (exec'd last).\n", instanceCustomCfgName)
@@ -493,9 +495,6 @@ func renderInstanceCfg(n int, hostname, rcon string, licenseCfg, customCfg bool)
 	b.WriteString("sv_lan 0\n")
 	b.WriteString("// Ready Up reads the match log: logging must be on.\n")
 	b.WriteString("log on\n")
-	if licenseCfg {
-		fmt.Fprintf(&b, "exec %s\n", readyUpLicenseCfg)
-	}
 	if customCfg {
 		fmt.Fprintf(&b, "exec %s\n", instanceCustomCfgName)
 	}
@@ -775,20 +774,22 @@ func (m *InstanceManager) prepare(n int) (instanceLaunch, error) {
 		return s, err
 	}
 
-	// cfg: instance.cfg always, readyup_license.cfg when csm has a key.
-	cfgDir := m.L.CfgDir(n)
-	haveLicense := false
-	if ls, err := LoadLicenseSettings(); err == nil && ls.Key != "" {
-		if err := writeFileAtomicMode(filepath.Join(cfgDir, readyUpLicenseCfg), []byte(readyUpLicenseCfgContent(ls.Key)), 0o600); err == nil {
-			haveLicense = true
-			m.own(filepath.Join(cfgDir, readyUpLicenseCfg))
-		}
-	} else {
-		_ = os.Remove(filepath.Join(cfgDir, readyUpLicenseCfg))
+	// The license key goes to the instance's own readyup/config.json (its
+	// upper dir); a new one starts from the layer's, which holds the license
+	// choice install.sh recorded.
+	ls, _ := LoadLicenseSettings()
+	c := loadCheckinFile()
+	seed := ""
+	if layer, err := m.CurrentLayer(); err == nil {
+		seed = readyup.ConfigPath(layer)
 	}
+	_, _ = readyup.UpdateConfig(readyup.ConfigPath(m.L.Upper(n)), seed, licenseChown(m.L.User), func(cfg *readyup.Config) bool {
+		return applyLicenseSettings(cfg, ls.Key, c.Lease, c.State)
+	})
+	cfgDir := m.L.CfgDir(n)
 	_, customErr := os.Stat(filepath.Join(cfgDir, instanceCustomCfgName))
 	hostname := fmt.Sprintf("%s #%d", detectHostnamePrefix(m.L.User), n)
-	cfg := renderInstanceCfg(n, hostname, detectRCONPassword(m.L.User), haveLicense, customErr == nil)
+	cfg := renderInstanceCfg(n, hostname, detectRCONPassword(m.L.User), customErr == nil)
 	if err := writeFileAtomicMode(filepath.Join(cfgDir, instanceCfgName), []byte(cfg), 0o640); err != nil {
 		return s, err
 	}

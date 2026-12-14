@@ -20,7 +20,7 @@
 // csm downloads the bundle once, checks it against SHA256SUMS, and hands it to
 // the install.sh that ships inside the bundle (readyup/tools/install.sh) with
 // --zip, once per server. install.sh checks the zip again, lays out the files,
-// keeps cfg/ReadyUp/* and patches gameinfo.gi. Nothing here touches a server.
+// keeps readyup/config.json and patches gameinfo.gi. Nothing here touches a server.
 package readyup
 
 import (
@@ -557,7 +557,7 @@ type InstallArgs struct {
 
 // Cmdline is the shell command that runs install.sh unattended: --yes, no
 // terminal, no colour. It never passes a license key (that would show up in
-// ps); csm writes cfg/readyup_license.cfg itself (csm license set).
+// ps); csm writes the key into readyup/config.json itself (csm license set).
 func (a InstallArgs) Cmdline() string {
 	q := shellQuote
 	args := []string{"bash", q(a.Installer), q(a.Bundle), "--dir", q(a.Dir), "--yes"}

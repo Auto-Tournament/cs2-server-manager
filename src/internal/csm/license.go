@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sivert-io/cs2-server-manager/src/internal/license"
+	"github.com/sivert-io/cs2-server-manager/src/internal/readyup"
 )
 
 // Auto Tournament license key
@@ -28,13 +29,9 @@ const (
 	// LicenseVerifyURL + license id is the public check page.
 	LicenseVerifyURL = "https://autotournament.gg/verify/"
 
-	// ReadyUpLicenseCvar is the Ready Up setting that receives the key.
+	// ReadyUpLicenseCvar is the Ready Up setting that receives the key, in the
+	// server's readyup/config.json (mode 600).
 	ReadyUpLicenseCvar = "readyup_license_key"
-	// readyUpLicenseCfg is the per-server file (game/csgo/cfg/<name>) that
-	// sets the cvar. It is owner-only; server.cfg execs it.
-	readyUpLicenseCfg = "readyup_license.cfg"
-	// readyUpLicenseExec is the line csm adds to server.cfg.
-	readyUpLicenseExec = "exec " + readyUpLicenseCfg + " // csm: Auto Tournament license key for Ready Up (csm license set / clear)"
 )
 
 // LicenseSettings is what csm stores: <csm root>/license.json, mode 600.
@@ -289,12 +286,12 @@ func applyLicenseToAllServers(w io.Writer, key string) (done, failed int) {
 		return 0, 0
 	}
 	for i := 1; i <= mgr.NumServers; i++ {
-		cfgDir := filepath.Join("/home", mgr.CS2User, fmt.Sprintf("server-%d", i), "game", "csgo", "cfg")
-		if _, err := os.Stat(cfgDir); err != nil {
+		serverDir := filepath.Join("/home", mgr.CS2User, fmt.Sprintf("server-%d", i))
+		if _, err := os.Stat(filepath.Join(serverDir, "game", "csgo")); err != nil {
 			continue
 		}
 		k, lease, state := serverLicense(i, key)
-		if err := writeServerLicenseWith(cfgDir, k, lease, state, mgr.CS2User); err != nil {
+		if err := writeServerLicenseWith(serverDir, k, lease, state, mgr.CS2User); err != nil {
 			fmt.Fprintf(w, "  warning: server-%d: could not update its Ready Up license key: %v\n", i, err)
 			failed++
 			continue
@@ -317,8 +314,8 @@ func applyStoredLicenseToServer(w io.Writer, user string, serverNum int) {
 	if key == "" || !license.LooksLikeKey(key) {
 		return
 	}
-	cfgDir := filepath.Join("/home", user, fmt.Sprintf("server-%d", serverNum), "game", "csgo", "cfg")
-	if err := writeServerLicenseWith(cfgDir, key, lease, state, user); err != nil {
+	serverDir := filepath.Join("/home", user, fmt.Sprintf("server-%d", serverNum))
+	if err := writeServerLicenseWith(serverDir, key, lease, state, user); err != nil {
 		fmt.Fprintf(w, "  [i] Could not hand the license key to Ready Up on server-%d: %v\n", serverNum, err)
 	}
 }
@@ -330,28 +327,28 @@ const (
 	readyUpStateCvar = "readyup_license_state"
 )
 
-// readyUpLicenseCfgContent is the per-server cfg that sets the cvars: the
-// key, and the lease and license state csm last got for it.
-func readyUpLicenseCfgContent(key string) string {
-	c := loadCheckinFile()
-	return readyUpLicenseCfgContentWith(key, c.Lease, c.State)
-}
-
-// readyUpLicenseCfgContentWith is the cfg for a key with its own lease and state.
-func readyUpLicenseCfgContentWith(key, lease string, state *CheckinState) string {
-	out := "// Written by csm: the Auto Tournament license key for Ready Up.\n" +
-		"// Change it with `csm license set` / `csm license clear`; edits here are overwritten.\n" +
-		fmt.Sprintf("%s \"%s\"\n", ReadyUpLicenseCvar, key)
-	if lease != "" && license.LooksLikeKey(lease) {
-		out += fmt.Sprintf("%s \"%s\"\n", readyUpLeaseCvar, lease)
+// applyLicenseSettings puts the key, and the lease and license state csm last
+// got for it, into a Ready Up config (key == "": takes all three out).
+// Reports whether anything changed.
+func applyLicenseSettings(c *readyup.Config, key, lease string, state *CheckinState) bool {
+	before := [3]string{c.Setting(ReadyUpLicenseCvar), c.Setting(readyUpLeaseCvar), c.Setting(readyUpStateCvar)}
+	if key == "" || !license.LooksLikeKey(key) {
+		key, lease, state = "", "", nil
 	}
+	if !license.LooksLikeKey(lease) {
+		lease = ""
+	}
+	stateVal := ""
 	if state != nil && safeCfgWord(state.Status) && (state.StopsOn == "" || safeCfgWord(state.StopsOn)) {
-		out += fmt.Sprintf("%s \"%s\"\n", readyUpStateCvar, strings.TrimSpace(state.Status+" "+state.StopsOn))
+		stateVal = strings.TrimSpace(state.Status + " " + state.StopsOn)
 	}
-	return out
+	c.SetSetting(ReadyUpLicenseCvar, key)
+	c.SetSetting(readyUpLeaseCvar, lease)
+	c.SetSetting(readyUpStateCvar, stateVal)
+	return before != [3]string{c.Setting(ReadyUpLicenseCvar), c.Setting(readyUpLeaseCvar), c.Setting(readyUpStateCvar)}
 }
 
-// safeCfgWord: letters, digits, '-' and '_' only (safe inside a quoted cfg value).
+// safeCfgWord: letters, digits, '-' and '_' only.
 func safeCfgWord(s string) bool {
 	if s == "" || len(s) > 40 {
 		return false
@@ -364,94 +361,30 @@ func safeCfgWord(s string) bool {
 	return true
 }
 
-// isLicenseExecLine matches the exec line csm adds (with or without its comment).
-func isLicenseExecLine(line string) bool {
-	f := strings.Fields(strings.TrimSpace(line))
-	return len(f) >= 2 && f[0] == "exec" &&
-		(f[1] == readyUpLicenseCfg || f[1] == strings.TrimSuffix(readyUpLicenseCfg, ".cfg") ||
-			f[1] == `"`+readyUpLicenseCfg+`"`)
-}
-
-// withLicenseExec returns server.cfg with exactly one exec line when on, and
-// none when off.
-func withLicenseExec(cfg string, on bool) string {
-	lines := strings.Split(cfg, "\n")
-	found := 0
-	for _, l := range lines {
-		if isLicenseExecLine(l) {
-			found++
-		}
+// writeServerLicenseWith puts the key, with its lease and state, into one
+// server's readyup/config.json (key == "": takes them out); every other
+// setting there is kept.
+func writeServerLicenseWith(serverDir, key, lease string, state *CheckinState, user string) error {
+	if key != "" && !license.LooksLikeKey(key) {
+		return fmt.Errorf("not a license key")
 	}
-	if (on && found == 1) || (!on && found == 0) {
-		return cfg
-	}
-	out := make([]string, 0, len(lines)+2)
-	for _, l := range lines {
-		if isLicenseExecLine(l) {
-			continue
-		}
-		out = append(out, l)
-	}
-	for len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
-		out = out[:len(out)-1]
-	}
-	if on {
-		out = append(out, "", readyUpLicenseExec)
-	}
-	return strings.Join(out, "\n") + "\n"
-}
-
-// writeServerLicense puts the key into one server's cfg dir (key == "":
-// takes it out). It writes readyup_license.cfg (mode 600) and makes
-// server.cfg exec it. A server without a server.cfg gets the file only; the
-// exec line is added when csm writes its server.cfg.
-func writeServerLicense(cfgDir, key, user string) error {
-	c := loadCheckinFile()
-	return writeServerLicenseWith(cfgDir, key, c.Lease, c.State, user)
-}
-
-// writeServerLicenseWith is writeServerLicense with the key's own lease and state.
-func writeServerLicenseWith(cfgDir, key, lease string, state *CheckinState, user string) error {
-	cfgFile := filepath.Join(cfgDir, readyUpLicenseCfg)
-	serverCfg := filepath.Join(cfgDir, "server.cfg")
-
+	path := readyup.ConfigPath(serverDir)
 	if key == "" {
-		if err := os.Remove(cfgFile); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	} else {
-		if !license.LooksLikeKey(key) {
-			return fmt.Errorf("not a license key")
-		}
-		tmp := cfgFile + ".tmp"
-		if err := os.WriteFile(tmp, []byte(readyUpLicenseCfgContentWith(key, lease, state)), 0o600); err != nil {
-			return err
-		}
-		if err := os.Chmod(tmp, 0o600); err != nil {
-			return err
-		}
-		if err := os.Rename(tmp, cfgFile); err != nil {
-			return err
-		}
-		if canChown() {
-			_ = ensureOwnedByUser(user, cfgFile)
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return nil
 		}
 	}
+	_, err := readyup.UpdateConfig(path, "", licenseChown(user), func(c *readyup.Config) bool {
+		return applyLicenseSettings(c, key, lease, state)
+	})
+	return err
+}
 
-	data, err := os.ReadFile(serverCfg)
-	if os.IsNotExist(err) {
+// licenseChown hands files csm writes as root to the CS2 user (nil when csm
+// cannot chown).
+func licenseChown(user string) func(string) error {
+	if !canChown() {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	updated := withLicenseExec(string(data), key != "")
-	if updated == string(data) {
-		return nil
-	}
-	fi, err := os.Stat(serverCfg)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(serverCfg, []byte(updated), fi.Mode().Perm())
+	return func(p string) error { return ensureOwnedByUser(user, p) }
 }

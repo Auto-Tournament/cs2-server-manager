@@ -162,7 +162,7 @@ type ServerCreateCmd struct {
 	GamePort   *int   `json:"game_port,omitempty"`
 	Enroll     *bool  `json:"enroll"`
 	// EnrollKey (optional, csm addition) is the fleet enrollment key to write
-	// into the new servers' fleet.cfg. Without it the key the host linked
+	// into the new servers' readyup/config.json. Without it the key the host linked
 	// with is used.
 	EnrollKey string `json:"enroll_key,omitempty"`
 	// AcceptLicense (optional, csm addition) is the Ready Up license use the
@@ -195,7 +195,7 @@ type UpdateGameCmd struct {
 }
 
 // ServerEnrollCmd is server.enroll: existing servers get a new fleet
-// enrollment key in their fleet.cfg and restart, so their Ready Up enrolls on
+// enrollment key in their readyup/config.json and restart, so their Ready Up enrolls on
 // this platform (a machine linked again, e.g. to a fresh install, keeps its
 // servers). Servers that are stopped enroll on their next start.
 type ServerEnrollCmd struct {

@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"syscall"
@@ -32,7 +31,7 @@ import (
 //     copy of every directory.
 //  2. install.sh run against a temporary overlay (lower = the game version,
 //     upper = the new layer), so exactly what it writes lands in the layer:
-//     game/csgo/readyup/, cfg/ReadyUp/ and the patched gameinfo.gi.
+//     game/csgo/readyup/ and the patched gameinfo.gi.
 //
 // Layers live in instances/layers/<id>/ with <id>.json (what is in it) and
 // <id>.src/ (the install.sh + bundle it was built from, so a CS2 update can
@@ -90,26 +89,21 @@ func layerCore(dir string) string {
 	return in.Components["core"]
 }
 
-// layerLicense is the license choice recorded in a layer (cfg/ReadyUp/license.cfg,
-// readyup_license_accepted, written by install.sh), "" when there is none. A rebuild reuses
-// it: a fresh layer has no license.cfg, and install.sh refuses to run unattended without a
-// choice (a CS2 update failed that way when the plugin settings had none).
+// layerLicense is the license choice recorded in a layer (readyup_license_accepted in its
+// readyup/config.json, written by install.sh), "" when there is none. A rebuild reuses it: a
+// fresh layer has none, and install.sh refuses to run unattended without a choice (a CS2
+// update failed that way when the plugin settings had none).
 func layerLicense(dir string) string {
-	data, err := os.ReadFile(filepath.Join(dir, "game", "csgo", "cfg", "ReadyUp", "license.cfg"))
+	c, err := readyup.ReadConfig(readyup.ConfigPath(dir))
 	if err != nil {
 		return ""
 	}
-	use := ""
-	for _, line := range strings.Split(string(data), "\n") {
-		m := layerLicenseRe.FindStringSubmatch(line)
-		if m != nil {
-			use = strings.ToLower(m[1]) // last one wins, like exec
-		}
+	switch use := strings.ToLower(c.Setting("readyup_license_accepted")); use {
+	case "noncommercial", "commercial":
+		return use
 	}
-	return use
+	return ""
 }
-
-var layerLicenseRe = regexp.MustCompile(`^\s*readyup_license_accepted\s+"?(noncommercial|commercial)"?\s*(;|//|$)`)
 
 // ReadLayerInfo reads layers/<id>.json (falling back to installed.json).
 func (m *InstanceManager) ReadLayerInfo(dir string) LayerInfo {
@@ -537,13 +531,13 @@ func fileExists(p string) bool {
 // LayerShadow is a layer file an instance hides with its own copy (or
 // deleted), so a new layer's version of it never reaches that instance.
 type LayerShadow struct {
-	Path    string // relative to the server root, e.g. game/csgo/cfg/ReadyUp/live.cfg
+	Path    string // relative to the server root, e.g. game/csgo/readyup/config.json
 	Deleted bool   // the instance deleted it (an overlay whiteout)
 }
 
 // instanceOwnedFiles are layer files an instance is meant to override.
 var instanceOwnedFiles = map[string]bool{
-	"game/csgo/cfg/ReadyUp/fleet.cfg": true, // per-instance fleet link (csm host agent)
+	readyup.ConfigRel: true, // per-instance settings: fleet link (csm host agent), license key
 }
 
 // isWhiteout: overlayfs marks a deleted lower file with a 0:0 char device.

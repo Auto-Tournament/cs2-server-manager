@@ -19,7 +19,7 @@ import (
 //
 // Instances are the agent's servers: instance N is server-N to the platform.
 // Its Dir is the instance's upper directory, laid out like a server folder,
-// so the agent writes fleet.cfg there (the instance's own copy, over the
+// so the agent writes the fleet link into config.json there (the instance's own copy, over the
 // layer's template) and reads Ready Up's status.json and install_id from it.
 // Ready Up updates go to the shared layer; server restarts pick it up.
 
@@ -188,7 +188,7 @@ func (b *HostBackend) instanceRestart(ctx context.Context, n int) error {
 
 // instanceCreate creates the next instance (building the Ready Up layer
 // first on a host without one), runs beforeStart on its upper directory
-// (fleet.cfg) and starts it.
+// (the fleet link in config.json) and starts it.
 func (b *HostBackend) instanceCreate(ctx context.Context, beforeStart func(serverDir string) error) (int, string, error) {
 	m, err := b.instances()
 	if err != nil {

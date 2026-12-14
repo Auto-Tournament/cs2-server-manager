@@ -135,9 +135,9 @@ journalctl -u csm-agent -f          # logs (journalctl --user -u csm-agent -f in
 |---|---|
 | `host.servers.list` | sends the inventory: every `server-N` with ports, process state, and Ready Up's version, `install_id`, phase and `update_safe` |
 | `server.start` / `server.stop` / `server.restart` | `csm start` / `stop` (console `quit`, then kill after the grace time) / `restart` |
-| `server.create` | adds the next `server-N` like the TUI's add-server. With `enroll: true` csm writes `game/csgo/cfg/ReadyUp/fleet.cfg` (`url` + `enroll_key`, mode 0600) before the first start, so Ready Up enrolls itself (FLEET §4.1 B). On the Ready Up stack csm installs Ready Up on the new server before that first start, so it comes up enrolled with no further step |
+| `server.create` | adds the next `server-N` like the TUI's add-server. With `enroll: true` csm writes `url` + `enroll_key` into the fleet section of `game/csgo/readyup/config.json` (mode 0600) before the first start, so Ready Up enrolls itself (FLEET §4.1 B). On the Ready Up stack csm installs Ready Up on the new server before that first start, so it comes up enrolled with no further step |
 | `server.remove` | removes the highest-numbered server (csm keeps `server-N` contiguous) |
-| `server.enroll` | writes a new fleet key into existing servers' `fleet.cfg` and restarts them, so they enroll on this platform (a machine linked again keeps its servers) |
+| `server.enroll` | writes a new fleet key into existing servers' `readyup/config.json` and restarts them, so they enroll on this platform (a machine linked again keeps its servers) |
 | `host.update_game` | `csm update-game`, or `csm update-server N` for a list |
 | `host.update_plugins` | installs Ready Up like `csm update-plugins` does (bundle `default` → essentials, `skins` → full; an instance host builds its shared layer with the full bundle unless `csm plugins bundle` says otherwise; version `latest` = the host's channel or pin), stopping and restarting running servers. The first one on a host without a stack choice sets it to Ready Up |
 | `host.updates_hold` | `csm updates hold on\|off\|auto` |

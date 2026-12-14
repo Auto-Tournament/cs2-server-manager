@@ -367,8 +367,8 @@ func (a *Agent) handleCreate(ctx context.Context, ref string, c *ServerCreateCmd
 			if !*c.Enroll {
 				return nil
 			}
-			if err := WriteFleetCfg(dir, creds.PlatformURL, key, creds.InsecureDev, creds.CAFile, a.opts.Backend.ChownToCS2User); err != nil {
-				return fmt.Errorf("writing fleet.cfg: %w", err)
+			if err := WriteFleetConfig(dir, creds.PlatformURL, key, creds.InsecureDev, creds.CAFile, a.opts.Backend.ChownToCS2User); err != nil {
+				return fmt.Errorf("writing the fleet link: %w", err)
 			}
 			wroteCfg = true
 			return nil
@@ -383,7 +383,7 @@ func (a *Agent) handleCreate(ctx context.Context, ref string, c *ServerCreateCmd
 		}
 		names = append(names, ServerName(n))
 		if wroteCfg {
-			fmt.Fprintf(&out, "\n%s: wrote cfg/ReadyUp/fleet.cfg (url + fleet key); Ready Up enrolls itself on start.\n", ServerName(n))
+			fmt.Fprintf(&out, "\n%s: wrote the fleet link (url + fleet key) to readyup/config.json; Ready Up enrolls itself on start.\n", ServerName(n))
 		}
 	}
 	a.progress(ref, "done", 100)
@@ -398,8 +398,8 @@ func (a *Agent) bootstrapFirstServers(ctx context.Context, ref string, bs FirstS
 		if !enroll {
 			return nil
 		}
-		if err := WriteFleetCfg(dir, creds.PlatformURL, key, creds.InsecureDev, creds.CAFile, a.opts.Backend.ChownToCS2User); err != nil {
-			return fmt.Errorf("writing fleet.cfg: %w", err)
+		if err := WriteFleetConfig(dir, creds.PlatformURL, key, creds.InsecureDev, creds.CAFile, a.opts.Backend.ChownToCS2User); err != nil {
+			return fmt.Errorf("writing the fleet link: %w", err)
 		}
 		return nil
 	}, func(step string, pct int) { a.progress(ref, step, pct) })
@@ -413,14 +413,14 @@ func (a *Agent) bootstrapFirstServers(ctx context.Context, ref string, bs FirstS
 	a.progress(ref, "done", 100)
 	out := "created " + strings.Join(names, ", ") + " (first install on this machine)\n" + log
 	if enroll {
-		out += "\nWrote cfg/ReadyUp/fleet.cfg (url + fleet key) on each; Ready Up enrolls itself on start.\n"
+		out += "\nWrote the fleet link (url + fleet key) to readyup/config.json on each; Ready Up enrolls itself on start.\n"
 	}
 	return okResult(out)
 }
 
 // handleEnroll writes the platform's new enrollment key into each server's
-// fleet.cfg and restarts the running ones: their Ready Up's old credentials
-// are refused, and it enrolls again with the key in fleet.cfg.
+// config.json and restarts the running ones: their Ready Up's old credentials
+// are refused, and it enrolls again with the key in config.json.
 func (a *Agent) handleEnroll(ctx context.Context, ref string, c *ServerEnrollCmd) ResultPayload {
 	creds := a.currentCreds()
 	key := c.EnrollKey
@@ -447,18 +447,18 @@ func (a *Agent) handleEnroll(ctx context.Context, ref string, c *ServerEnrollCmd
 	for i, s := range sel {
 		name := ServerName(s.Number)
 		a.progress(ref, "enrolling "+name, i*100/len(sel))
-		if err := WriteFleetCfg(s.Dir, creds.PlatformURL, key, creds.InsecureDev, creds.CAFile, a.opts.Backend.ChownToCS2User); err != nil {
-			return failed(CodeFailed, name+": writing fleet.cfg: "+err.Error(), out.String())
+		if err := WriteFleetConfig(s.Dir, creds.PlatformURL, key, creds.InsecureDev, creds.CAFile, a.opts.Backend.ChownToCS2User); err != nil {
+			return failed(CodeFailed, name+": writing the fleet link: "+err.Error(), out.String())
 		}
 		if !s.Running {
-			fmt.Fprintf(&out, "%s: wrote fleet.cfg; it enrolls when it starts\n", name)
+			fmt.Fprintf(&out, "%s: wrote the fleet link; it enrolls when it starts\n", name)
 			continue
 		}
 		if err := a.opts.Backend.Restart(ctx, s.Number); err != nil {
 			return failed(CodeFailed, name+": restart: "+err.Error(), out.String())
 		}
 		a.health.started(s.Number)
-		fmt.Fprintf(&out, "%s: wrote fleet.cfg and restarted; Ready Up enrolls now\n", name)
+		fmt.Fprintf(&out, "%s: wrote the fleet link and restarted; Ready Up enrolls now\n", name)
 	}
 	a.progress(ref, "done", 100)
 	a.markInventoryDirty()
@@ -671,16 +671,16 @@ type InvReadyUp struct {
 }
 
 // refreshPublicAddrs keeps the public_addr csm wrote in each server's
-// fleet.cfg on the machine's current address (MachineAddress), so players are
+// config.json on the machine's current address (MachineAddress), so players are
 // sent to the right place; an idle running server restarts to read it (Ready
-// Up reads fleet.cfg when it starts), one in a match waits for its next start.
+// Up reads config.json when it starts), one in a match waits for its next start.
 func (a *Agent) refreshPublicAddrs(ctx context.Context, servers []ServerState) {
 	addr := MachineAddress()
 	if addr == "" {
 		return
 	}
 	for _, s := range servers {
-		changed, err := RefreshFleetCfgAddress(s.Dir, addr, a.opts.Backend.ChownToCS2User)
+		changed, err := RefreshFleetAddress(s.Dir, addr, a.opts.Backend.ChownToCS2User)
 		if err != nil {
 			a.logf("host agent: %s: refreshing public_addr: %v", ServerName(s.Number), err)
 			continue

@@ -120,7 +120,7 @@ type fakeBackend struct {
 	holdMode   string
 	logs       map[string]string
 	installs   []ReadyUpPlan
-	cfgAtStart map[int]string // fleet.cfg content when the server was started by create
+	cfgAtStart map[int]string // config.json content when the server was started by create
 }
 
 func newFakeBackend(t *testing.T, n int) *fakeBackend {
@@ -210,7 +210,7 @@ func (b *fakeBackend) CreateServer(_ context.Context, beforeStart func(string) e
 	if err := beforeStart(dir); err != nil {
 		return 0, "copy done\n", err
 	}
-	data, _ := os.ReadFile(FleetCfgPath(dir))
+	data, _ := os.ReadFile(FleetConfigPath(dir))
 	b.mu.Lock()
 	b.cfgAtStart[n] = string(data)
 	b.servers[n-1].Running = true

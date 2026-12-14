@@ -2,10 +2,13 @@ package hostagent
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/sivert-io/cs2-server-manager/src/internal/readyup"
 )
 
 // Backend is the machine: what the csm package does for the agent. Every
@@ -24,7 +27,7 @@ type Backend interface {
 	Restart(ctx context.Context, server int) error
 
 	// CreateServer provisions the next server-N. beforeStart runs after the
-	// files are in place and before the server is started (fleet.cfg is
+	// files are in place and before the server is started (config.json is
 	// written there). It returns the new server's number and csm's log.
 	CreateServer(ctx context.Context, beforeStart func(serverDir string) error) (int, string, error)
 	// RemoveLastServer deletes the highest-numbered server.
@@ -197,106 +200,53 @@ type ReadyUpPlan struct {
 	AcceptLicense string
 }
 
-// --- fleet.cfg ----------------------------------------------------------------
+// --- fleet link (Ready Up config.json) ---------------------------------------
 
-// FleetCfgPath is where Ready Up reads its fleet link settings, relative to a
-// server-N directory (FLEET.md §4.1 B, Ready Up cfg/ReadyUp/fleet.cfg).
-func FleetCfgPath(serverDir string) string {
-	return serverDir + "/game/csgo/cfg/ReadyUp/fleet.cfg"
-}
+// FleetConfigPath is Ready Up's settings file of a server-N directory; the
+// fleet link is its "fleet" plugin section (FLEET.md §4.1 B).
+func FleetConfigPath(serverDir string) string { return readyup.ConfigPath(serverDir) }
 
-// fleetCfgKeys are the keys csm owns in fleet.cfg; any other line is kept.
-var fleetCfgKeys = map[string]bool{
-	"url": true, "fleet_url": true,
-	"enroll_key": true, "fleet_enroll_key": true,
-	"enroll_code": true, "fleet_enroll_code": true,
-	"insecure_dev": true, "fleet_insecure_dev": true, "insecure": true, "fleet_insecure": true,
-	"ca_file": true, "fleet_ca_file": true,
-}
+// csm owns these keys of the fleet section; every other key is the operator's.
+// csmPublicAddrKey remembers the public_addr csm wrote, so a later address
+// change replaces it and an operator's own (`ru config set fleet.public_addr`)
+// stays.
+const csmPublicAddrKey = "csm_public_addr"
 
-// RenderFleetCfg returns fleet.cfg with url, enroll_key and (when set)
-// insecure_dev / ca_file set by csm. Ready Up's format is `key = value` with
-// // or # comments; lines csm does not own (offline_pause_minutes, spool
-// limits, a commented template) are kept.
-//
-// publicAddr, when set and the file has no public_addr yet, becomes
-// `public_addr`: the address players connect to. Without it the platform
-// falls back to the address the server's link comes from, which behind a
-// proxy or tunnel is another machine (NTLAN 2026-10-05). A public_addr
-// already in the file is the operator's and stays.
-func RenderFleetCfg(existing, platformURL, enrollKey string, insecure bool, caFile, publicAddr string) string {
-	var keep []string
-	afterAddrMarker := false
-	for _, line := range strings.Split(strings.ReplaceAll(existing, "\r\n", "\n"), "\n") {
-		t := strings.TrimSpace(line)
-		csmAddr := afterAddrMarker
-		afterAddrMarker = false
-		if k, _, ok := strings.Cut(t, "="); ok && !strings.HasPrefix(t, "//") && !strings.HasPrefix(t, "#") {
-			key := strings.ToLower(strings.TrimSpace(k))
-			if fleetCfgKeys[key] || (csmAddr && key == "public_addr") {
-				continue
-			}
-		}
-		if t == fleetCfgAddrMarker {
-			afterAddrMarker = true
-			continue
-		}
-		if strings.HasPrefix(t, "// csm host agent") {
-			continue
-		}
-		keep = append(keep, line)
-	}
-	for len(keep) > 0 && strings.TrimSpace(keep[len(keep)-1]) == "" {
-		keep = keep[:len(keep)-1]
-	}
-	var b strings.Builder
-	for _, l := range keep {
-		b.WriteString(l)
-		b.WriteByte('\n')
-	}
-	if len(keep) > 0 {
-		b.WriteByte('\n')
-	}
-	b.WriteString("// csm host agent: this server enrolls itself with the fleet key (FLEET.md §4.1 B).\n")
-	b.WriteString("// csm host agent: url and enroll_key are rewritten by csm; edit the other settings freely.\n")
-	b.WriteString("url = " + platformURL + "\n")
-	b.WriteString("enroll_key = " + enrollKey + "\n")
+// ApplyFleetLink sets url, enroll_key and (when set) insecure_dev / ca_file in
+// the fleet section, and public_addr (the address players connect to) unless
+// the operator set their own. Without public_addr the platform falls back to
+// the address the server's link comes from, which behind a proxy or tunnel is
+// another machine. Reports whether anything changed.
+func ApplyFleetLink(c *readyup.Config, platformURL, enrollKey string, insecure bool, caFile, publicAddr string) bool {
+	before := fleetSection(c)
+	c.SetPlugin("fleet", "url", platformURL)
+	c.SetPlugin("fleet", "enroll_key", enrollKey)
+	c.SetPlugin("fleet", "enroll_code", "")
+	insecureVal := ""
 	if insecure {
-		b.WriteString("insecure_dev = 1\n")
+		insecureVal = "1"
 	}
-	if strings.TrimSpace(caFile) != "" {
-		b.WriteString("ca_file = " + caFile + "\n")
-	}
-	if publicAddr = strings.TrimSpace(publicAddr); publicAddr != "" && !hasCfgKey(keep, "public_addr", "fleet_public_addr") {
-		b.WriteString(fleetCfgAddrMarker + "\n")
-		b.WriteString("public_addr = " + publicAddr + "\n")
-	}
-	return b.String()
+	c.SetPlugin("fleet", "insecure_dev", insecureVal)
+	c.SetPlugin("fleet", "ca_file", strings.TrimSpace(caFile))
+	setCSMPublicAddr(c, publicAddr)
+	return fleetSection(c) != before
 }
 
-// fleetCfgAddrMarker comes right before a public_addr csm wrote, so the next
-// render replaces that one (the machine's address may change) and keeps an
-// operator's own.
-const fleetCfgAddrMarker = "// csm host agent: public_addr below is this machine's address; remove this line to keep your own."
-
-// hasCfgKey reports whether one of the lines sets one of the keys.
-func hasCfgKey(lines []string, keys ...string) bool {
-	for _, line := range lines {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "//") || strings.HasPrefix(t, "#") {
-			continue
-		}
-		k, _, ok := strings.Cut(t, "=")
-		if !ok {
-			continue
-		}
-		for _, want := range keys {
-			if strings.EqualFold(strings.TrimSpace(k), want) {
-				return true
-			}
-		}
+// setCSMPublicAddr writes addr as public_addr when there is none or the one
+// there is csm's own.
+func setCSMPublicAddr(c *readyup.Config, addr string) {
+	addr = strings.TrimSpace(addr)
+	cur := c.Plugin("fleet", "public_addr")
+	if addr == "" || (cur != "" && cur != c.Plugin("fleet", csmPublicAddrKey)) {
+		return
 	}
-	return false
+	c.SetPlugin("fleet", "public_addr", addr)
+	c.SetPlugin("fleet", csmPublicAddrKey, addr)
+}
+
+func fleetSection(c *readyup.Config) string {
+	b, _ := json.Marshal(c.Plugins["fleet"])
+	return string(b)
 }
 
 // MachineAddress is this machine's primary IPv4 address: the source of its
@@ -384,76 +334,44 @@ func interfaceIPv4(dev string) string {
 	return ""
 }
 
-// RefreshFleetCfgAddress rewrites the public_addr csm wrote in a server's
-// fleet.cfg (the line after fleetCfgAddrMarker) when the machine's address
-// changed; an operator's own public_addr is left alone. True when the file
-// changed (Ready Up reads it when the server starts).
-func RefreshFleetCfgAddress(serverDir, addr string, chown func(string) error) (bool, error) {
+// RefreshFleetAddress rewrites the public_addr csm wrote in a server's
+// config.json when the machine's address changed; an operator's own
+// public_addr is left alone. True when the file changed (Ready Up reads it
+// when the server starts).
+func RefreshFleetAddress(serverDir, addr string, chown func(string) error) (bool, error) {
 	addr = strings.TrimSpace(addr)
+	path := FleetConfigPath(serverDir)
 	if addr == "" {
 		return false, nil
 	}
-	path := FleetCfgPath(serverDir)
-	existing, err := os.ReadFile(path)
-	if err != nil {
+	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
 			return false, nil
 		}
 		return false, err
 	}
-	lines := strings.Split(string(existing), "\n")
-	changed := false
-	for i := 0; i+1 < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) != fleetCfgAddrMarker {
-			continue
+	return readyup.UpdateConfig(path, "", chown, func(c *readyup.Config) bool {
+		mine := c.Plugin("fleet", csmPublicAddrKey)
+		if mine == "" || c.Plugin("fleet", "public_addr") != mine || mine == addr {
+			return false
 		}
-		k, v, ok := strings.Cut(strings.TrimSpace(lines[i+1]), "=")
-		if !ok || !strings.EqualFold(strings.TrimSpace(k), "public_addr") || strings.TrimSpace(v) == addr {
-			continue
-		}
-		lines[i+1] = "public_addr = " + addr
-		changed = true
-	}
-	if !changed {
-		return false, nil
-	}
-	if err := writeFileAtomic(path, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
-		return false, err
-	}
-	if chown != nil {
-		_ = chown(path)
-	}
-	return true, nil
+		setCSMPublicAddr(c, addr)
+		return true
+	})
 }
 
-// WriteFleetCfg writes (or updates) a server's fleet.cfg, mode 0600, so Ready
-// Up self-enrolls on its next start. chown hands the file to the CS2 user.
-func WriteFleetCfg(serverDir, platformURL, enrollKey string, insecure bool, caFile string, chown func(string) error) error {
+// WriteFleetConfig writes (or updates) the fleet link in a server's
+// config.json, mode 0600, so Ready Up self-enrolls on its next start. Other
+// settings in the file are kept. chown hands the file to the CS2 user.
+func WriteFleetConfig(serverDir, platformURL, enrollKey string, insecure bool, caFile string, chown func(string) error) error {
 	if !IsFleetKey(enrollKey) {
 		return errNoKey
 	}
-	path := FleetCfgPath(serverDir)
-	existing, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	content := RenderFleetCfg(string(existing), platformURL, enrollKey, insecure, caFile, MachineAddress())
-	dir := serverDir + "/game/csgo/cfg/ReadyUp"
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	if chown != nil {
-		_ = chown(dir)
-	}
-	if err := writeFileAtomic(path, []byte(content), 0o600); err != nil {
-		return err
-	}
-	if chown != nil {
-		if err := chown(path); err != nil {
-			return err
-		}
-	}
-	return nil
+	addr := MachineAddress()
+	_, err := readyup.UpdateConfig(FleetConfigPath(serverDir), "", chown, func(c *readyup.Config) bool {
+		return ApplyFleetLink(c, platformURL, enrollKey, insecure, caFile, addr)
+	})
+	return err
 }
 
 type fleetCfgError string

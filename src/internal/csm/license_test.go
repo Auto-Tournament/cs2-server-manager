@@ -8,95 +8,74 @@ import (
 	"testing"
 
 	"github.com/sivert-io/cs2-server-manager/src/internal/license"
+	"github.com/sivert-io/cs2-server-manager/src/internal/readyup"
 )
 
 const testLicenseKey = "ATL1.eyJ2IjoxfQ.c2lnbmF0dXJl"
 
 func TestWriteServerLicenseSetAndClear(t *testing.T) {
 	dir := t.TempDir()
-	serverCfg := filepath.Join(dir, "server.cfg")
-	orig := "hostname \"CS2 Server #1\"\nrcon_password \"x\"\n"
-	if err := os.WriteFile(serverCfg, []byte(orig), 0o644); err != nil {
+	path := readyup.ConfigPath(dir)
+	// Ready Up's own settings in the file are kept.
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	orig := `{"version": 1, "settings": {"readyup_license_accepted": "commercial", "language": "de"}, "plugins": {"fleet": {"url": "https://x"}}}`
+	if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := writeServerLicense(dir, testLicenseKey, ""); err != nil {
+	if err := writeServerLicenseWith(dir, testLicenseKey, "", nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	cfgFile := filepath.Join(dir, readyUpLicenseCfg)
-	data, err := os.ReadFile(cfgFile)
-	if err != nil {
-		t.Fatal(err)
+	c, err := readyup.ReadConfig(path)
+	if err != nil || c.Setting(ReadyUpLicenseCvar) != testLicenseKey {
+		t.Fatalf("config = %+v err = %v", c, err)
 	}
-	if !strings.Contains(string(data), `readyup_license_key "`+testLicenseKey+`"`) {
-		t.Fatalf("cfg content:\n%s", data)
+	if c.Setting("language") != "de" || c.Setting("readyup_license_accepted") != "commercial" || c.Plugin("fleet", "url") != "https://x" {
+		t.Fatalf("other settings lost: %+v", c)
 	}
-	if fi, _ := os.Stat(cfgFile); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v, want 600", fi.Mode().Perm())
 	}
-	sc, _ := os.ReadFile(serverCfg)
-	if strings.Count(string(sc), "exec readyup_license.cfg") != 1 || !strings.HasPrefix(string(sc), orig) {
-		t.Fatalf("server.cfg:\n%s", sc)
+
+	// The lease and the license state go next to the key.
+	state := &CheckinState{Status: "replaced", StopsOn: "2026-10-11"}
+	if err := writeServerLicenseWith(dir, testLicenseKey, testLicenseKey, state, ""); err != nil {
+		t.Fatal(err)
+	}
+	c, _ = readyup.ReadConfig(path)
+	if c.Setting(readyUpLeaseCvar) != testLicenseKey || c.Setting(readyUpStateCvar) != "replaced 2026-10-11" {
+		t.Fatalf("lease/state = %+v", c.Settings)
 	}
 
-	// Setting it again changes nothing in server.cfg (one exec line).
-	if err := writeServerLicense(dir, testLicenseKey, ""); err != nil {
+	// Clearing takes the key, lease and state out and leaves the rest.
+	if err := writeServerLicenseWith(dir, "", "", nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	sc2, _ := os.ReadFile(serverCfg)
-	if string(sc2) != string(sc) {
-		t.Fatalf("second set changed server.cfg:\n%s", sc2)
-	}
-
-	// Clearing removes the file and the exec line, and leaves the rest.
-	if err := writeServerLicense(dir, "", ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(cfgFile); !os.IsNotExist(err) {
-		t.Fatalf("license cfg still there: %v", err)
-	}
-	sc3, _ := os.ReadFile(serverCfg)
-	if strings.Contains(string(sc3), "readyup_license") || !strings.HasPrefix(string(sc3), orig) {
-		t.Fatalf("server.cfg after clear:\n%s", sc3)
-	}
-	// Clearing twice is fine and leaves server.cfg alone.
-	if err := writeServerLicense(dir, "", ""); err != nil {
-		t.Fatal(err)
-	}
-	sc4, _ := os.ReadFile(serverCfg)
-	if string(sc4) != string(sc3) {
-		t.Fatal("second clear changed server.cfg")
+	c, _ = readyup.ReadConfig(path)
+	if c.Setting(ReadyUpLicenseCvar) != "" || c.Setting(readyUpLeaseCvar) != "" || c.Setting(readyUpStateCvar) != "" || c.Setting("language") != "de" {
+		t.Fatalf("after clear: %+v", c.Settings)
 	}
 }
 
 func TestWriteServerLicenseRefusesNonKeys(t *testing.T) {
 	dir := t.TempDir()
-	if err := writeServerLicense(dir, `x"; rcon_password "pwned`, ""); err == nil {
-		t.Fatal("a non-key was written into a cfg")
+	if err := writeServerLicenseWith(dir, `x"; rcon_password "pwned`, "", nil, ""); err == nil {
+		t.Fatal("a non-key was written")
 	}
-	if _, err := os.Stat(filepath.Join(dir, readyUpLicenseCfg)); !os.IsNotExist(err) {
+	if _, err := os.Stat(readyup.ConfigPath(dir)); !os.IsNotExist(err) {
 		t.Fatal("file written for a non-key")
 	}
 }
 
-func TestWriteServerLicenseWithoutServerCfg(t *testing.T) {
+func TestClearLicenseWithoutConfigWritesNothing(t *testing.T) {
 	dir := t.TempDir()
-	if err := writeServerLicense(dir, testLicenseKey, ""); err != nil {
+	if err := writeServerLicenseWith(dir, "", "", nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "server.cfg")); !os.IsNotExist(err) {
-		t.Fatal("server.cfg should not be created")
-	}
-}
-
-func TestWithLicenseExecDedupes(t *testing.T) {
-	in := "a\nexec readyup_license.cfg\nb\nexec readyup_license // old\n"
-	got := withLicenseExec(in, true)
-	if strings.Count(got, "exec readyup_license") != 1 || !strings.HasPrefix(got, "a\nb\n") {
-		t.Fatalf("got %q", got)
-	}
-	if got := withLicenseExec("exec readyup_license_other.cfg\n", false); got != "exec readyup_license_other.cfg\n" {
-		t.Fatalf("touched another exec: %q", got)
+	if _, err := os.Stat(readyup.ConfigPath(dir)); !os.IsNotExist(err) {
+		t.Fatal("clearing created a config.json")
 	}
 }
 

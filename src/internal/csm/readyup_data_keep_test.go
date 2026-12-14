@@ -78,14 +78,12 @@ func TestUpdateGameKeepsReadyUpData(t *testing.T) {
 			ru := filepath.Join(server, "csgo", "readyup")
 			kept := map[string]string{
 				"bin/linuxsteamrt64/libserver.so":       "shim",
-				"bin/linuxsteamrt64/readyup.cfg":        "chat_prefix=[PUG]",
+				"config.json":                           `{"version":1,"settings":{"chat_prefix":"[PUG]"}}`,
 				"plugins/essentials/admins.json":        `{"version":1}`,
 				"plugins/match/state.json":              `{"version":1}`,
 				"plugins/fleet/credentials.json":        `{"k":"v"}`,
-				"license-acceptance.json":               `{"use":"noncommercial"}`,
 				"installed.json":                        `{"components":{}}`,
 				"manifests/core.json":                   `{"files":[]}`,
-				"cfg-templates/ReadyUp/match.cfg":       "// tpl",
 				"tools/patch_gameinfo.py":               "# py",
 				"plugins/skins/loadouts.json":           `{"version":1}`,
 				"plugins/match/state.json.corrupt-1700": "old",
