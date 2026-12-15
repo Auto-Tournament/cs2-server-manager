@@ -27,6 +27,7 @@ var Sets = map[string]struct {
 	"map-icons": {"panorama/images/map_icons/map_icon_", ".vsvg_c", 0},
 	"skins-256": {"panorama/images/econ/default_generated/", "_png.vtex_c", 256},
 	"skins":     {"panorama/images/econ/default_generated/", "_png.vtex_c", 0},
+	"agents":    {"panorama/images/econ/characters/", "_png.vtex_c", 0},
 }
 
 var stemRe = regexp.MustCompile(`^[a-z0-9_-]{1,150}$`)

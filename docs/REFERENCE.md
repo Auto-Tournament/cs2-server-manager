@@ -179,7 +179,28 @@ The previews are LZ4-compressed textures, not PNGs: csm decodes them itself, wit
 
 ## What the platform gets from the host
 
-Nothing from the game files is published in this repository. A host linked to an Auto Tournament platform sends what the platform asks for, read from its own master install: the map radars (at start and every 6 hours), and on request a map or skin picture or the `maps.json` and `skins.json` catalogs. csm builds the catalogs from `pak01_dir.vpk`, keeps them in its state folder, and builds them again after a CS2 update. The `extract-*` commands above still write the same files to a local folder.
+Nothing from the game files is published in this repository. A host linked to an Auto Tournament platform sends what the platform asks for, read from its own master install: the map radars (at start and every 6 hours), and on request a map or skin picture or the `maps.json` and `skins.json` catalogs. csm builds the catalogs from `pak01_dir.vpk`, keeps them in its state folder, and builds them again after a CS2 update. The `extract-*` commands above write the same files to a local folder, except that `extract-skin-data` leaves out the agents.
+
+The host's `skins.json` also lists the agents players can pick: every item on the `customplayertradable` prefab with a side and a preview. The default agents are left out. Their pictures are the `agents` set.
+
+```json
+{
+  "agents": [
+    {
+      "defindex": 5308,
+      "item": "customplayer_ctm_fbi_variantb",
+      "name": "Special Agent Ava | FBI",
+      "rarity": "ancient",
+      "team": 3,
+      "model": "ctm_fbi/ctm_fbi_variantb",
+      "image": "customplayer_ctm_fbi_variantb.webp"
+    }
+  ]
+}
+```
+
+- `team` is 2 for T and 3 for CT.
+- `model` is the path under `agents/models/` without `.vmdl`, which is the form Ready Up's skins plugin takes.
 
 ## Launch modes
 

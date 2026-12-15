@@ -1,6 +1,7 @@
 package csm
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -23,6 +24,12 @@ func TestCatalogsFromInstall(t *testing.T) {
 		data, err := build(csgo, master, v)
 		if err != nil || len(data) < 1000 {
 			t.Fatalf("%s: %d bytes, %v", name, len(data), err)
+		}
+		if name == SkinsManifestFile {
+			var c struct{ Agents []CatalogAgent }
+			if err := json.Unmarshal(data, &c); err != nil || len(c.Agents) < 40 {
+				t.Fatalf("agents: %d, %v", len(c.Agents), err)
+			}
 		}
 		if out := os.Getenv("OUT"); out != "" {
 			_ = os.WriteFile(filepath.Join(out, name), data, 0o644)
