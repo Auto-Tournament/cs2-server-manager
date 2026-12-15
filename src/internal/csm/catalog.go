@@ -39,8 +39,14 @@ func CurrentGameDir() string {
 	return filepath.Join("/home", ConfiguredCS2User(), "master-install")
 }
 
+// catalogFormat goes up whenever a catalogue gains or changes fields, so a
+// host that updates csm rebuilds its cached catalogues once instead of
+// serving the old ones until the next CS2 update. 2: skins.json lists agents.
+const catalogFormat = 2
+
 // Catalog returns maps.json or skins.json for the master install, rebuilt
-// only when pak01 changed (a CS2 update) and otherwise read from the cache.
+// only when pak01 changed (a CS2 update) or catalogFormat did, and otherwise
+// read from the cache.
 func Catalog(name string) ([]byte, error) {
 	build, ok := Catalogs[name]
 	if !ok {
@@ -53,7 +59,7 @@ func Catalog(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	key := fmt.Sprintf("%d-%d", fi.Size(), fi.ModTime().UnixNano())
+	key := fmt.Sprintf("f%d-%d-%d", catalogFormat, fi.Size(), fi.ModTime().UnixNano())
 	dir := filepath.Join(HostAgentPaths().Dir, "catalog")
 	cached := filepath.Join(dir, name)
 
