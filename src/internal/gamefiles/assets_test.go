@@ -41,6 +41,7 @@ func TestAssetsFromInstall(t *testing.T) {
 		{"map-icons", "de_inferno_icon.svg", "image/svg+xml"},
 		{"skins-256", "weapon_ak47_cu_ak47_asiimov.webp", "image/png"},
 		{"skins", "weapon_ak47_cu_ak47_asiimov_heavy.webp", "image/png"},
+		{"agents", "customplayer_ctm_fbi_variantb.webp", "image/png"},
 	} {
 		data, typ, err := Asset(dir, c[0], c[1])
 		if err != nil || typ != c[2] || len(data) < 500 {

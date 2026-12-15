@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -136,6 +138,60 @@ type CatalogSkin struct {
 
 const skinPreviews = "panorama/images/econ/default_generated/"
 
+// CatalogAgent is one agent in skins.json: a player model a player can pick for one side.
+type CatalogAgent struct {
+	Defindex int     `json:"defindex"`
+	Item     string  `json:"item"` // customplayer_ctm_fbi_variantb
+	Name     *string `json:"name"`
+	Rarity   *string `json:"rarity"`
+	Team     int     `json:"team"`  // 2 = T, 3 = CT
+	Model    string  `json:"model"` // ctm_fbi/ctm_fbi_variantb, under agents/models/
+	Image    string  `json:"image"` // agents set: customplayer_ctm_fbi_variantb.webp
+}
+
+const agentPreviews = "panorama/images/econ/characters/"
+
+// catalogAgents lists the agents players can own: items on the
+// customplayertradable prefab with a side, a model and a preview. The
+// default map-based models are left out.
+func catalogAgents(items []*kvNode, v *gamefiles.VPK, value func(*kvNode, string) string, tr func(string) *string) []CatalogAgent {
+	have := map[string]bool{}
+	for _, p := range v.List(agentPreviews, "_png.vtex_c") {
+		have[p] = true
+	}
+	var agents []CatalogAgent
+	for _, it := range items {
+		id, err := strconv.Atoi(it.Key)
+		if !it.IsBlock || err != nil || !slices.Contains(strings.Fields(strings.ToLower(value(it, "prefab"))), "customplayertradable") {
+			continue
+		}
+		team := 0
+		if classes := it.child("used_by_classes"); classes != nil && classes.IsBlock {
+			for _, c := range classes.Children {
+				switch strings.ToLower(c.Key) {
+				case "terrorists":
+					team = 2
+				case "counter-terrorists":
+					team = 3
+				}
+			}
+		}
+		model, ok := strings.CutPrefix(value(it, "model_player"), "agents/models/")
+		model = strings.TrimSuffix(model, ".vmdl")
+		stem := path.Base(value(it, "image_inventory"))
+		if team == 0 || !ok || model == "" || stem == "." || !have[agentPreviews+stem+"_png.vtex_c"] {
+			continue
+		}
+		a := CatalogAgent{Defindex: id, Item: value(it, "name"), Name: tr(value(it, "item_name")), Team: team, Model: model, Image: stem + ".webp"}
+		if r := value(it, "item_rarity"); r != "" {
+			a.Rarity = &r
+		}
+		agents = append(agents, a)
+	}
+	sort.Slice(agents, func(i, j int) bool { return agents[i].Defindex < agents[j].Defindex })
+	return agents
+}
+
 var englishLine = regexp.MustCompile(`(?m)^\s*"([^"]+)"\s+"((?:[^"\\]|\\.)*)"`)
 
 // gameText decodes a game text file: UTF-8 (BOM optional) or UTF-16LE with a BOM.
@@ -151,7 +207,7 @@ func gameText(b []byte) string {
 }
 
 // buildSkinsCatalog is skins.json: every finish with a preview, named from
-// items_game.txt and csgo_english.txt.
+// items_game.txt and csgo_english.txt, and the agents players can pick.
 func buildSkinsCatalog(_, _ string, v *gamefiles.VPK) ([]byte, error) {
 	raw, err := v.Read("scripts/items/items_game.txt")
 	if err != nil {
@@ -244,7 +300,9 @@ func buildSkinsCatalog(_, _ string, v *gamefiles.VPK) ([]byte, error) {
 		display *string
 	}
 	weapons := map[string]weapon{}
+	var items []*kvNode
 	for _, b := range blocks("items") {
+		items = append(items, b.Children...)
 		for _, it := range b.Children {
 			if name := value(it, "name"); it.IsBlock && name != "" {
 				weapons[strings.ToLower(name)] = weapon{name, tr(itemName(it, 0))}
@@ -299,5 +357,5 @@ func buildSkinsCatalog(_, _ string, v *gamefiles.VPK) ([]byte, error) {
 		}
 		return skins[i].PaintKit < skins[j].PaintKit
 	})
-	return jsonIndent(map[string]any{"skins": skins})
+	return jsonIndent(map[string]any{"skins": skins, "agents": catalogAgents(items, v, value, tr)})
 }
