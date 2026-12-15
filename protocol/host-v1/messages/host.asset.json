@@ -7,7 +7,7 @@
   "required": ["set", "file"],
   "properties": {
     "set": {
-      "enum": ["maps-1280", "maps-480", "map-icons", "skins-256", "skins", "catalog"]
+      "enum": ["maps-1280", "maps-480", "map-icons", "skins-256", "skins", "agents", "catalog"]
     },
     "file": {
       "type": "string",
