@@ -51,6 +51,13 @@ func main() {
 		printUsage()
 		return
 	}
+	if showHelp || wantsHelp(args) {
+		if !flagHelp[args[0]] {
+			printHelpFor(args[0])
+			return
+		}
+		args = []string{args[0], "-h"}
+	}
 
 	// csm runs as the user whose servers it manages. Only the few host-level
 	// commands (system packages, linger, updating the csm binary) run as root.
