@@ -18,9 +18,10 @@ Only `setup-host`, `install-deps`, `cleanup-all`, creating the CS2 user and the 
 ## Contributor License Agreement
 
 Before your first pull request can be merged, you sign the [CLA](../CLA.md) by
-commenting on the pull request as the CLA bot asks. You keep your copyright;
-the CLA lets the maintainer offer the project under both the non-commercial
-licence and commercial licences.
+commenting on the pull request as the CLA bot asks. Signing gives the copyright
+in your contribution to the maintainer, so the project can be offered under both
+the non-commercial licence and commercial licences. You're still credited as the
+author.
 
 ## Pull requests
 
