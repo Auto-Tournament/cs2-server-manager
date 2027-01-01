@@ -1,9 +1,14 @@
 package gamefiles
 
 import (
+	"bytes"
 	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"testing"
+
+	"github.com/sivert-io/cs2-server-manager/src/internal/gamefiles/vpktest"
 )
 
 func TestShrink(t *testing.T) {
@@ -29,6 +34,43 @@ func TestAssetRefusesOddNames(t *testing.T) {
 	}
 }
 
+func TestAssetKnifeWithoutFinish(t *testing.T) {
+	dir := t.TempDir()
+	red, blue := [4]byte{255, 0, 0, 255}, [4]byte{0, 0, 255, 255}
+	vpktest.Write(t, dir, map[string][]byte{
+		"panorama/images/econ/default_generated/weapon_knife_butterfly_aa_fade_light_png.vtex_c": vpktest.Texture(8, 4, red),
+		BaseWeapons + "weapon_knife_butterfly_png.vtex_c":                                        vpktest.Texture(512, 4, blue),
+	})
+	for _, c := range []struct {
+		set, file string
+		width     int
+		colour    [4]byte
+	}{
+		{"skins", "weapon_knife_butterfly_aa_fade.webp", 8, red},
+		{"skins", "weapon_knife_butterfly.webp", 512, blue},
+		{"skins-256", "weapon_knife_butterfly.webp", 256, blue},
+	} {
+		data, typ, err := Asset(dir, c.set, c.file)
+		if err != nil || typ != "image/png" {
+			t.Errorf("%s/%s: %s %v", c.set, c.file, typ, err)
+			continue
+		}
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := color.NRGBA{c.colour[0], c.colour[1], c.colour[2], c.colour[3]}
+		if got := color.NRGBAModel.Convert(img.At(0, 0)); img.Bounds().Dx() != c.width || got != want {
+			t.Errorf("%s/%s: %v wide, %v", c.set, c.file, img.Bounds().Dx(), got)
+		}
+	}
+	for _, c := range [][2]string{{"skins", "weapon_knife_butterfly_nope.webp"}, {"agents", "weapon_knife_butterfly.webp"}} {
+		if _, _, err := Asset(dir, c[0], c[1]); err != ErrNoAsset {
+			t.Errorf("%v: %v", c, err)
+		}
+	}
+}
+
 // CS2_DIR points at an install's game/csgo; OUT, when set, gets the files.
 func TestAssetsFromInstall(t *testing.T) {
 	dir := os.Getenv("CS2_DIR")
@@ -41,6 +83,8 @@ func TestAssetsFromInstall(t *testing.T) {
 		{"map-icons", "de_inferno_icon.svg", "image/svg+xml"},
 		{"skins-256", "weapon_ak47_cu_ak47_asiimov.webp", "image/png"},
 		{"skins", "weapon_ak47_cu_ak47_asiimov_heavy.webp", "image/png"},
+		{"skins", "weapon_knife_butterfly.webp", "image/png"},
+		{"skins-256", "weapon_bayonet.webp", "image/png"},
 		{"agents", "customplayer_ctm_fbi_variantb.webp", "image/png"},
 	} {
 		data, typ, err := Asset(dir, c[0], c[1])

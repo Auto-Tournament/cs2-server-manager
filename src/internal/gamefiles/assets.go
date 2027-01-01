@@ -30,6 +30,10 @@ var Sets = map[string]struct {
 	"agents":    {"panorama/images/econ/characters/", "_png.vtex_c", 0},
 }
 
+// BaseWeapons holds the pictures of weapons without a finish. The skins sets
+// serve them too, under the weapon's own name (weapon_knife_butterfly.webp).
+const BaseWeapons = "panorama/images/econ/weapons/base_weapons/"
+
 var stemRe = regexp.MustCompile(`^[a-z0-9_-]{1,150}$`)
 
 // Asset reads one picture from the install's pak01: a PNG (or the SVG of a
@@ -52,6 +56,9 @@ func Asset(cs2Dir, set, file string) ([]byte, string, error) {
 		name = stem + "_light" // the game's Factory New preview
 	}
 	data, err := v.Read(s.dir + name + s.suffix)
+	if err != nil && strings.HasPrefix(set, "skins") {
+		data, err = v.Read(BaseWeapons + stem + s.suffix)
+	}
 	if err != nil {
 		return nil, "", ErrNoAsset
 	}

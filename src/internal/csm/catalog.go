@@ -42,7 +42,8 @@ func CurrentGameDir() string {
 // catalogFormat goes up whenever a catalogue gains or changes fields, so a
 // host that updates csm rebuilds its cached catalogues once instead of
 // serving the old ones until the next CS2 update. 2: skins.json lists agents.
-const catalogFormat = 2
+// 3: skins.json lists knives without a finish.
+const catalogFormat = 3
 
 // Catalog returns maps.json or skins.json for the master install, rebuilt
 // only when pak01 changed (a CS2 update) or catalogFormat did, and otherwise
@@ -144,6 +145,46 @@ type CatalogSkin struct {
 
 const skinPreviews = "panorama/images/econ/default_generated/"
 
+// CatalogKnife is a knife without a finish ("Butterfly Knife"). It has no
+// paint kit, so it is listed apart from the skins.
+type CatalogKnife struct {
+	Weapon     string  `json:"weapon"`
+	WeaponName *string `json:"weaponName"`
+	Defindex   int     `json:"defindex"`
+	Rarity     *string `json:"rarity"`
+	Image      string  `json:"image"` // skins sets: weapon_knife_butterfly.webp
+}
+
+// catalogKnives lists the knives players can own: the ones with at least one
+// finish in skins, which leaves out the default and the game mode knives.
+func catalogKnives(items []*kvNode, skins []CatalogSkin, v *gamefiles.VPK, inherited func(*kvNode, string) string, tr func(string) *string) []CatalogKnife {
+	painted := map[string]bool{}
+	for _, s := range skins {
+		if s.Weapon == "weapon_bayonet" || strings.HasPrefix(s.Weapon, "weapon_knife_") {
+			painted[s.Weapon] = true
+		}
+	}
+	knives := []CatalogKnife{}
+	for _, it := range items {
+		name := it.child("name")
+		id, err := strconv.Atoi(it.Key)
+		if name == nil || err != nil || !painted[name.Value] {
+			continue
+		}
+		if _, ok := v.CRC(gamefiles.BaseWeapons + name.Value + "_png.vtex_c"); !ok {
+			continue // no picture to show
+		}
+		painted[name.Value] = false // one entry per knife
+		k := CatalogKnife{Weapon: name.Value, WeaponName: tr(inherited(it, "item_name")), Defindex: id, Image: name.Value + ".webp"}
+		if r := inherited(it, "item_rarity"); r != "" {
+			k.Rarity = &r
+		}
+		knives = append(knives, k)
+	}
+	sort.Slice(knives, func(i, j int) bool { return knives[i].Weapon < knives[j].Weapon })
+	return knives
+}
+
 // CatalogAgent is one agent in skins.json: a player model a player can pick for one side.
 type CatalogAgent struct {
 	Defindex int     `json:"defindex"`
@@ -213,7 +254,8 @@ func gameText(b []byte) string {
 }
 
 // buildSkinsCatalog is skins.json: every finish with a preview, named from
-// items_game.txt and csgo_english.txt, and the agents players can pick.
+// items_game.txt and csgo_english.txt, the knives without a finish, and the
+// agents players can pick.
 func buildSkinsCatalog(_, _ string, v *gamefiles.VPK) ([]byte, error) {
 	raw, err := v.Read("scripts/items/items_game.txt")
 	if err != nil {
@@ -287,20 +329,22 @@ func buildSkinsCatalog(_, _ string, v *gamefiles.VPK) ([]byte, error) {
 			}
 		}
 	}
-	var itemName func(n *kvNode, depth int) string
-	itemName = func(n *kvNode, depth int) string {
-		if own := value(n, "item_name"); own != "" || depth > 8 {
+	// inherited is an item's value for key: its own, or the one from its prefabs.
+	var lookup func(n *kvNode, key string, depth int) string
+	lookup = func(n *kvNode, key string, depth int) string {
+		if own := value(n, key); own != "" || depth > 8 {
 			return own
 		}
 		for _, parent := range strings.Fields(value(n, "prefab")) {
 			if pf, ok := prefabs[strings.ToLower(parent)]; ok {
-				if found := itemName(pf, depth+1); found != "" {
+				if found := lookup(pf, key, depth+1); found != "" {
 					return found
 				}
 			}
 		}
 		return ""
 	}
+	inherited := func(n *kvNode, key string) string { return lookup(n, key, 0) }
 	type weapon struct {
 		name    string
 		display *string
@@ -311,7 +355,7 @@ func buildSkinsCatalog(_, _ string, v *gamefiles.VPK) ([]byte, error) {
 		items = append(items, b.Children...)
 		for _, it := range b.Children {
 			if name := value(it, "name"); it.IsBlock && name != "" {
-				weapons[strings.ToLower(name)] = weapon{name, tr(itemName(it, 0))}
+				weapons[strings.ToLower(name)] = weapon{name, tr(inherited(it, "item_name"))}
 			}
 		}
 	}
@@ -363,5 +407,9 @@ func buildSkinsCatalog(_, _ string, v *gamefiles.VPK) ([]byte, error) {
 		}
 		return skins[i].PaintKit < skins[j].PaintKit
 	})
-	return jsonIndent(map[string]any{"skins": skins, "agents": catalogAgents(items, v, value, tr)})
+	return jsonIndent(map[string]any{
+		"skins":  skins,
+		"knives": catalogKnives(items, skins, v, inherited, tr),
+		"agents": catalogAgents(items, v, value, tr),
+	})
 }

@@ -167,11 +167,21 @@ csm copies `map_thumbnails/` into the checkout, commits it on a new `maps/update
       "rarity": "ancient",
       "image": "weapon_ak47_cu_fireserpent_ak47_bravo.webp"
     }
+  ],
+  "knives": [
+    {
+      "weapon": "weapon_knife_butterfly",
+      "weaponName": "Butterfly Knife",
+      "defindex": 515,
+      "rarity": "ancient",
+      "image": "weapon_knife_butterfly.webp"
+    }
   ]
 }
 ```
 
 - `paintKit` is the id a skin plugin sets; `rarity` is the paint kit's rarity (`common` … `ancient`).
+- `knives` are the knives without a finish: every knife that has at least one finish in `skins`. The default knives are left out. Their pictures are next to the skin pictures (on a linked host: the `skins` and `skins-256` sets).
 - Previews with no matching paint kit (pets, a few odd names) are skipped and counted at the end.
 - An image whose bytes did not change is left as it is, so a rerun after a CS2 update only rewrites what changed.
 
