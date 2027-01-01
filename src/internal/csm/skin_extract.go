@@ -27,7 +27,8 @@ type SkinDataOptions struct {
 // writes them to skin_images/ under the working directory, one WEBP per
 // weapon and paint kit (the game's "light" wear preview), plus skins.json:
 // the weapon, paint kit id, English name and rarity of each, read from
-// scripts/items/items_game.txt and resource/csgo_english.txt.
+// scripts/items/items_game.txt and resource/csgo_english.txt. Knives without a
+// finish are written the same way, under "knives".
 //
 // Unchanged images are left alone, so a rerun after a CS2 update only
 // rewrites what Valve changed.
@@ -112,6 +113,7 @@ from PIL import Image
 
 vpk_file, out_dir, width, manifest_name = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 IMAGES = "panorama/images/econ/default_generated/"
+BASE_WEAPONS = "panorama/images/econ/weapons/base_weapons/"
 SUFFIX = "_light_png.vtex_c"
 
 pak = vpk.open(vpk_file)
@@ -170,7 +172,7 @@ def tr(token):
     return english.get(token.lstrip("#").lower(), token) if token else None
 
 
-paint_kits, rarity, weapons = {}, {}, {}
+paint_kits, rarity, weapons, item_ids = {}, {}, {}, {}
 for block in blocks(root, "paint_kits"):
     for pid, pk in block:
         if isinstance(pk, list) and get(pk, "name"):
@@ -185,14 +187,14 @@ for block in blocks(root, "prefabs"):
             prefabs[name.lower()] = pf
 
 
-def item_name(node, depth=0):
-    """An item's item_name, or its prefab's (items inherit through prefab chains)."""
-    own = get(node, "item_name")
+def inherited(node, key, depth=0):
+    """An item's own value for key, or its prefab's (items inherit through prefab chains)."""
+    own = get(node, key)
     if own or depth > 8:
         return own
     for parent in (get(node, "prefab") or "").split():
         if parent.lower() in prefabs:
-            found = item_name(prefabs[parent.lower()], depth + 1)
+            found = inherited(prefabs[parent.lower()], key, depth + 1)
             if found:
                 return found
     return None
@@ -201,7 +203,9 @@ def item_name(node, depth=0):
 for block in blocks(root, "items"):
     for iid, it in block:
         if isinstance(it, list) and get(it, "name"):
-            weapons[get(it, "name").lower()] = (get(it, "name"), tr(item_name(it)))
+            weapons[get(it, "name").lower()] = (get(it, "name"), tr(inherited(it, "item_name")))
+            if iid.isdigit():
+                item_ids.setdefault(get(it, "name"), (int(iid), it))
 
 classes = sorted({w[0] for w in weapons.values()}, key=len, reverse=True)
 sources = sorted(p.replace("\\", "/") for p in pak if p.replace("\\", "/").startswith(IMAGES) and p.endswith(SUFFIX))
@@ -302,7 +306,7 @@ def decode(d):
 
 
 
-available = {p.replace("\\", "/") for p in pak if p.replace("\\", "/").startswith(IMAGES)}
+available = {p.replace("\\", "/") for p in pak if p.replace("\\", "/").startswith((IMAGES, BASE_WEAPONS))}
 
 
 def write_preview(src_path, image):
@@ -368,10 +372,34 @@ for i, path in enumerate(sources, 1):
         print(f"      {i}/{total} · {i * 100 // total}%", flush=True)
 
 skins.sort(key=lambda s: (s["weapon"], s["paintKit"]))
-manifest = json.dumps({"skins": skins}, ensure_ascii=False, indent=2) + "\n"
+
+# Knives without a finish: every knife that has one, so not the default or game mode knives.
+knives = []
+for weapon in sorted({s["weapon"] for s in skins}):
+    path = BASE_WEAPONS + weapon + "_png.vtex_c"
+    if weapon != "weapon_bayonet" and not weapon.startswith("weapon_knife_"):
+        continue
+    if weapon not in item_ids or path not in available:
+        continue
+    image = weapon + ".webp"
+    try:
+        write_preview(path, image)
+    except Exception as e:
+        print(f"      [!] {weapon}: {e}", flush=True)
+        continue
+    defindex, item = item_ids[weapon]
+    knives.append({
+        "weapon": weapon,
+        "weaponName": tr(inherited(item, "item_name")),
+        "defindex": defindex,
+        "rarity": inherited(item, "item_rarity"),
+        "image": image,
+    })
+
+manifest = json.dumps({"skins": skins, "knives": knives}, ensure_ascii=False, indent=2) + "\n"
 mpath = os.path.join(out_dir, manifest_name)
 if not os.path.exists(mpath) or open(mpath, encoding="utf-8").read() != manifest:
     with open(mpath, "w", encoding="utf-8") as f:
         f.write(manifest)
-print(f"      {len(skins)} skins: {updated} updated, {unchanged} unchanged, {failed} failed; {unmatched} previews with no paint kit (pets, odd names) skipped", flush=True)
+print(f"      {len(skins)} skins: {updated} updated, {unchanged} unchanged, {failed} failed; {len(knives)} knives without a finish; {unmatched} previews with no paint kit (pets, odd names) skipped", flush=True)
 `

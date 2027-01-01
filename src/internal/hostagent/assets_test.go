@@ -4,6 +4,9 @@ import (
 	"context"
 	"os"
 	"testing"
+
+	"github.com/sivert-io/cs2-server-manager/src/internal/gamefiles"
+	"github.com/sivert-io/cs2-server-manager/src/internal/gamefiles/vpktest"
 )
 
 func TestAssetCommandChecks(t *testing.T) {
@@ -48,6 +51,25 @@ func TestAssetRoundTrip(t *testing.T) {
 	id := ta.p.send(TypeAsset, map[string]any{"set": "skins", "file": "weapon_ak47_nope.webp"})
 	if r := ta.p.result(id); r.Error == nil || r.Error.Code != CodeNotFound {
 		t.Fatalf("missing: %+v", r)
+	}
+}
+
+func TestKnifeWithoutFinishRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	vpktest.Write(t, dir, map[string][]byte{
+		gamefiles.BaseWeapons + "weapon_knife_butterfly_png.vtex_c": vpktest.Texture(8, 8, [4]byte{1, 2, 3, 255}),
+	})
+	ta := startAgent(t, 1, "", func(o *Options) { o.CS2Dir = func() string { return dir } })
+	ta.p.wait("hello", isType(TypeHello))
+	id := ta.p.send(TypeAsset, map[string]any{"set": "skins-256", "file": "weapon_knife_butterfly.webp"})
+	if r := ta.p.result(id); r.Status != "ok" {
+		t.Fatalf("%+v", r)
+	}
+	ta.p.mu.Lock()
+	h := ta.p.assets[id]
+	ta.p.mu.Unlock()
+	if h == nil || h.Get("Content-Type") != "image/png" || h.Get("X-Len") == "0" {
+		t.Fatalf("upload %v", h)
 	}
 }
 

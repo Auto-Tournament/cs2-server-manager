@@ -26,9 +26,23 @@ func TestCatalogsFromInstall(t *testing.T) {
 			t.Fatalf("%s: %d bytes, %v", name, len(data), err)
 		}
 		if name == SkinsManifestFile {
-			var c struct{ Agents []CatalogAgent }
+			var c struct {
+				Agents []CatalogAgent
+				Knives []CatalogKnife
+			}
 			if err := json.Unmarshal(data, &c); err != nil || len(c.Agents) < 40 {
 				t.Fatalf("agents: %d, %v", len(c.Agents), err)
+			}
+			if len(c.Knives) < 20 {
+				t.Errorf("knives: %d", len(c.Knives))
+			}
+			for _, k := range c.Knives {
+				if k.Weapon == "weapon_knife_t" || k.WeaponName == nil || k.Rarity == nil {
+					t.Errorf("knife: %+v", k)
+				}
+				if pic, _, err := gamefiles.Asset(csgo, "skins", k.Image); err != nil || len(pic) < 500 {
+					t.Errorf("%s: %d bytes, %v", k.Image, len(pic), err)
+				}
 			}
 		}
 		if out := os.Getenv("OUT"); out != "" {
